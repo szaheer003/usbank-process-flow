@@ -1,0 +1,544 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>US Bank — E2E Card Servicing Process</title>
+<style>
+  *,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:Calibri,Segoe UI,Arial,sans-serif;background:#0d1b2e;overflow:hidden;height:100vh}
+
+  /* ── TOOLBAR ─────────────────────────────────────────────────────────── */
+  .toolbar{
+    position:fixed;top:0;left:0;right:0;height:44px;
+    background:#002855;border-bottom:3px solid #0047BB;
+    display:flex;align-items:center;gap:6px;padding:0 14px;
+    z-index:100;user-select:none
+  }
+  .tb-title{font-size:13px;font-weight:700;color:#fff;white-space:nowrap;margin-right:8px}
+  .tb-div{width:1px;height:24px;background:rgba(255,255,255,0.2);margin:0 6px}
+  .tb-btn{
+    padding:4px 10px;border-radius:3px;font-size:10px;font-weight:700;
+    cursor:pointer;border:1px solid rgba(255,255,255,0.3);
+    background:transparent;color:#d0e8ff;transition:all .15s
+  }
+  .tb-btn:hover{background:rgba(255,255,255,0.1)}
+  .tb-btn.active-all   {background:#4fc3f7;color:#002855;border-color:#4fc3f7}
+  .tb-btn.active-disp  {background:#0047BB;color:#fff;border-color:#0047BB}
+  .tb-btn.active-fraud {background:#CC2529;color:#fff;border-color:#CC2529}
+  .tb-btn.active-comp  {background:#1a5c3a;color:#fff;border-color:#1a5c3a}
+  .tb-btn.active-ach   {background:#6b3f9e;color:#fff;border-color:#6b3f9e}
+  .zoom-label{font-size:11px;color:#d0e8ff;min-width:38px;text-align:center}
+  .tb-zoom{
+    width:26px;height:26px;border-radius:3px;font-size:15px;
+    display:flex;align-items:center;justify-content:center;
+    cursor:pointer;background:rgba(255,255,255,0.08);
+    border:1px solid rgba(255,255,255,0.2);color:#d0e8ff;transition:all .15s
+  }
+  .tb-zoom:hover{background:rgba(255,255,255,0.18)}
+
+  /* ── CANVAS WRAP ─────────────────────────────────────────────────────── */
+  #canvas-wrap{
+    position:fixed;top:44px;left:0;right:0;bottom:0;
+    overflow:hidden;cursor:grab;background:#0d1b2e
+  }
+  #canvas-wrap.dragging{cursor:grabbing}
+  #canvas{position:absolute;transform-origin:0 0}
+
+  /* ── GRID DOTS BACKGROUND ────────────────────────────────────────────── */
+  #canvas::before{
+    content:'';position:absolute;inset:0;
+    background-image:radial-gradient(circle,rgba(74,127,176,0.25) 1px,transparent 1px);
+    background-size:28px 28px;pointer-events:none;z-index:0
+  }
+
+  /* ── NODES ───────────────────────────────────────────────────────────── */
+  .node{
+    position:absolute;border-radius:5px;padding:6px 8px;
+    transition:opacity .2s,box-shadow .15s;cursor:pointer;
+    user-select:none;z-index:10;overflow:hidden
+  }
+  .node:hover{box-shadow:0 0 0 2px rgba(255,255,255,0.5),0 4px 16px rgba(0,0,0,0.5)}
+  .node.dimmed{opacity:.1!important}
+  .n-title{font-size:9px;font-weight:700;color:#fff;line-height:1.3;margin-bottom:3px}
+  .n-sub{font-size:7px;color:rgba(255,255,255,0.82);line-height:1.4;white-space:pre-line}
+
+  .n-spine  {background:#002855;border:1.5px solid #1B3A6B}
+  .n-alert  {background:#c87000;border:1.5px solid #e8a800}
+  .n-digital{background:#6b3f9e;border:1.5px solid #9b6fce}
+  .n-t1     {background:#1B3A6B;border:1.5px solid #4a6fa8}
+  .n-dec    {background:#e8a800;border:2px solid #ffcc00;border-radius:4px}
+  .n-dec .n-title{color:#1B3A6B}
+  .n-dec .n-sub  {color:rgba(27,58,107,0.8)}
+  .n-disp   {background:#0047BB;border:1.5px solid #4a90d9}
+  .n-fraud  {background:#CC2529;border:1.5px solid #e05050}
+  .n-comp   {background:#1a5c3a;border:1.5px solid #2d9960}
+  .n-ach    {background:#6b3f9e;border:1.5px solid #9b6fce}
+  .n-network{background:#3a1060;border:1.5px solid #7c3aed}
+  .n-qa     {background:#455a6e;border:1.5px solid #6a8aa8}
+  .n-close  {background:#1B3A6B;border:2px solid #0047BB}
+
+  /* ── BAND LABELS ─────────────────────────────────────────────────────── */
+  .band-label{
+    position:absolute;font-size:8px;font-weight:700;
+    color:rgba(255,255,255,0.18);pointer-events:none;z-index:2;
+    writing-mode:horizontal-tb;letter-spacing:1px;text-transform:uppercase
+  }
+
+  /* ── LANE BANDS ──────────────────────────────────────────────────────── */
+  .lane-band{
+    position:absolute;border-radius:6px;pointer-events:none;z-index:1
+  }
+
+  /* ── SVG ─────────────────────────────────────────────────────────────── */
+  svg#arrows{position:absolute;top:0;left:0;z-index:5;overflow:visible;pointer-events:none}
+
+  /* ── TOOLTIP ─────────────────────────────────────────────────────────── */
+  #tooltip{
+    position:fixed;background:#001830;color:#d0e8ff;
+    padding:7px 11px;border-radius:5px;font-size:9px;
+    line-height:1.6;max-width:230px;z-index:200;
+    pointer-events:none;border:1px solid #0047BB;
+    box-shadow:0 4px 20px rgba(0,0,0,0.6);display:none
+  }
+
+  /* ── SECTION LABELS ──────────────────────────────────────────────────── */
+  .section-tag{
+    position:absolute;font-size:7.5px;font-weight:700;
+    letter-spacing:.8px;text-transform:uppercase;
+    color:rgba(255,255,255,0.28);pointer-events:none;z-index:3
+  }
+</style>
+</head>
+<body>
+
+<!-- TOOLBAR -->
+<div class="toolbar">
+  <span class="tb-title">US Bank — E2E Card Servicing Process · Current State</span>
+  <div class="tb-div"></div>
+  <button class="tb-btn active-all" data-filter="all"  onclick="filterBranch('all')">All Branches</button>
+  <button class="tb-btn" data-filter="disp"  onclick="filterBranch('disp')">⚖ Disputes</button>
+  <button class="tb-btn" data-filter="fraud" onclick="filterBranch('fraud')">🔍 Fraud</button>
+  <button class="tb-btn" data-filter="comp"  onclick="filterBranch('comp')">📋 Complaints</button>
+  <button class="tb-btn" data-filter="ach"   onclick="filterBranch('ach')">💳 ACH / Wire</button>
+  <div class="tb-div"></div>
+  <div class="tb-zoom" onclick="zoom(0.15)" title="Zoom in">+</div>
+  <span class="zoom-label" id="zoomLabel">72%</span>
+  <div class="tb-zoom" onclick="zoom(-0.15)" title="Zoom out">−</div>
+  <div class="tb-zoom" onclick="resetView()" title="Reset view" style="font-size:13px">⊙</div>
+</div>
+
+<!-- CANVAS -->
+<div id="canvas-wrap">
+  <div id="canvas">
+    <svg id="arrows"></svg>
+    <!-- nodes and bands injected by JS -->
+  </div>
+</div>
+
+<!-- TOOLTIP -->
+<div id="tooltip"></div>
+
+<script>
+// ── CONSTANTS ──────────────────────────────────────────────────────────────
+const NW=148, NH=52;
+const X0=40, X1=230, X2=420, X3=610, X4=830, X5=1020, X6=1210, X7=1400, X8=1600, X9=1800;
+const YA=55, YB=225, YC=395, YD=565, YS=310;
+
+// ── NODES ──────────────────────────────────────────────────────────────────
+const NODES=[
+  // SPINE
+  {id:'alert',  x:X0, y:YS, w:NW, h:NH, cls:'n-alert',
+   title:'Alert & Trigger',
+   sub:'Fraud score · Network alert\nZelle flag · ACH return',
+   branch:'all',
+   tip:'Fraud scoring model fires. Mastercard/Visa network alerts. Zelle scam pattern detected. ACH R10/R07 flag raised. Ethoca/VMPI pre-dispute alert.'},
+
+  {id:'digital',x:X1, y:YS, w:NW, h:NH, cls:'n-digital',
+   title:'Digital & Self-Serve',
+   sub:'App confirm/deny · IVR\nMerchant enrichment · DIY',
+   branch:'all',
+   tip:'Customer sees alert in app. Merchant name enrichment. Refund/pending detection. DIY dispute intake (mobile/web). Conversational AI pilot (AWS Lex/Connect). Decision: contained → close, else → agent.'},
+
+  {id:'t1',     x:X2, y:YS, w:NW, h:NH, cls:'n-t1',
+   title:'Tier 1 — Contact Center',
+   sub:'Authenticate · Intake Q&A\nTransaction verification',
+   branch:'all',
+   tip:'Agent receives call/chat/branch contact. KBA/biometric authentication. Structured intake Q&A. Transaction history reviewed. Attempt merchant resolution. Duplicate & refund check.'},
+
+  {id:'dec',    x:X3, y:YS, w:NW, h:62, cls:'n-dec',
+   title:'◆ Classification',
+   sub:'Route by type & risk\nReg E clock starts',
+   branch:'all',
+   tip:'Key decision point: Is this fraud, a dispute, a complaint, or a payment ops issue? Reg E clock starts here. Provisional credit eligibility assessed. Case type determines branch and SLA.'},
+
+  // DISPUTES (YA)
+  {id:'d1', x:X4, y:YA, w:NW, h:NH, cls:'n-disp',
+   title:'Case Creation',
+   sub:'Pega ECHIPS · Reason code\nReg E timer · STP check',
+   branch:'disp',
+   tip:'Case created in Pega/ECHIPS. Product tagged (debit/credit/ACH). Dispute family + reason code assigned. Reg E SLA timer starts. STP eligibility assessed.'},
+
+  {id:'d2', x:X5, y:YA, w:NW, h:NH, cls:'n-disp',
+   title:'Evidence Building',
+   sub:'Auto evidence packet\nMerchant enrichment\nThreshold check',
+   branch:'disp',
+   tip:'Evidence packet auto-built. Transaction data, receipts, prior contacts pulled. Merchant enrichment lookup. Threshold check: >$10 peer review, >$10K manager review.'},
+
+  {id:'d3', x:X6, y:YA, w:NW, h:NH, cls:'n-disp',
+   title:'Analyst Decision',
+   sub:'Policy check · Uphold\nor overturn · Write-off',
+   branch:'disp',
+   tip:'Analyst reviews evidence packet. Policy + eligibility check. Decision: uphold (deny), overturn (file chargeback), or write-off (low value). Manager approval if above threshold.'},
+
+  {id:'d4', x:X7, y:YA, w:NW, h:NH, cls:'n-disp',
+   title:'Network Filing',
+   sub:'Visa VROL / Mastercom\nRepresentment · Arb ROI',
+   branch:'disp',
+   tip:'Chargeback filed to Visa VROL or Mastercom. Provisional credit confirmed/reversed. Representment if merchant rebuts. Arbitration ROI check. CB window: 120 days (Visa/MC).'},
+
+  // FRAUD (YB)
+  {id:'f1', x:X4, y:YB, w:NW, h:NH, cls:'n-fraud',
+   title:'Fraud Case Opened',
+   sub:'ATO · Card fraud · Scam\nDevice/IP signals captured',
+   branch:'fraud',
+   tip:'Fraud case opened. Fraud type determined: 3rd party card fraud, ATO, scam/social engineering, or 1st party fraud. Device/IP signals captured. Fraud platform engaged.'},
+
+  {id:'f2', x:X5, y:YB, w:NW, h:NH, cls:'n-fraud',
+   title:'Investigation',
+   sub:'Velocity · Reg E / Reg J\nLiability determination',
+   branch:'fraud',
+   tip:'Fraud investigation. Device/velocity analysis. Reg E (debit) vs Reg J (wire) liability determination. Covered by Reg E? No coverage for Zelle scams → limited recovery. Investigate within 10 biz days.'},
+
+  {id:'f3', x:X6, y:YB, w:NW, h:NH, cls:'n-fraud',
+   title:'Provisional Credit',
+   sub:'Network claim filed\nAccount secured\nRecovery initiated',
+   branch:'fraud',
+   tip:'Provisional credit issued. Network fraud claim filed. Recovery attempt initiated. Card re-issued / account secured. SAR filed if threshold met (FinCEN/BSA).'},
+
+  {id:'f4', x:X7, y:YB, w:NW, h:NH, cls:'n-fraud',
+   title:'Final Decision',
+   sub:'Fraud loss confirmed\nSAR if required\nFeed models',
+   branch:'fraud',
+   tip:'Final decision communicated to customer. Fraud loss reported. SAR filed if required. Fraud data fed back to scoring models. False positive rate reviewed.'},
+
+  // COMPLAINTS (YC)
+  {id:'c1', x:X4, y:YC, w:NW, h:NH, cls:'n-comp',
+   title:'Complaint Logged',
+   sub:'CFPB · Social · Escalation\nSalesforce CRM',
+   branch:'comp',
+   tip:'Complaint logged from any channel: CFPB portal, branch escalation, social media, or post-dispute dissatisfaction. Separate team from Disputes. Salesforce CRM.'},
+
+  {id:'c2', x:X5, y:YC, w:NW, h:NH, cls:'n-comp',
+   title:'CFPB / UDAAP Check',
+   sub:'Regulatory vs internal\nUDAAP risk assessment',
+   branch:'comp',
+   tip:'Is this a CFPB/regulatory complaint or internal? UDAAP risk assessment. Regulatory track: 15-day CFPB response SLA. Internal track: standard resolution. Root cause classification.'},
+
+  {id:'c3', x:X6, y:YC, w:NW, h:NH, cls:'n-comp',
+   title:'Investigation',
+   sub:'Root cause: process\nsystem · training · 3rd party',
+   branch:'comp',
+   tip:'Root cause investigation. Categories: process breakdown, system error, training gap, third-party issue. May be linked to dispute or fraud outcome. Drives systemic remediation.'},
+
+  {id:'c4', x:X7, y:YC, w:NW, h:NH, cls:'n-comp',
+   title:'Response & Close',
+   sub:'Compliance approval\nCFPB filing · Remediation',
+   branch:'comp',
+   tip:'Response drafted. Compliance review and approval. Remediation issued if required. CFPB portal response filed within 15 days. Root cause fed back to product, ops, and training.'},
+
+  // ACH / WIRE (YD)
+  {id:'a1', x:X4, y:YD, w:NW, h:NH, cls:'n-ach',
+   title:'Payment Case Opened',
+   sub:'ACH return · Wire recall\nNACHA rules applied',
+   branch:'ach',
+   tip:'Case opened for payment type. ACH return initiated under NACHA rules. Wire recall request sent via SWIFT gpi. P2P/Zelle: no Reg E coverage → limited options.'},
+
+  {id:'a2', x:X5, y:YD, w:NW, h:NH, cls:'n-ach',
+   title:'Return Eligibility',
+   sub:'ACH R10/R07 · 60 days\nSWIFT gpi best effort',
+   branch:'ach',
+   tip:'Return eligibility determined. ACH R10 (consumer): 60-day window. ACH R07 (authorisation revoked): 60 days. Wire: SWIFT gpi recall (best effort). Zelle: no return mechanism.'},
+
+  {id:'a3', x:X6, y:YD, w:NW, h:NH, cls:'n-ach',
+   title:'Recovery Processing',
+   sub:'RDFI contacted\nFunds recovery attempt\n2 biz days (ACH)',
+   branch:'ach',
+   tip:'Return/recall processed. Receiving bank (RDFI) contacted. RDFI response awaited. ACH return processed within 2 business days. Wire recovery: timeline varies.'},
+
+  {id:'a4', x:X7, y:YD, w:NW, h:NH, cls:'n-ach',
+   title:'GL Adjustment',
+   sub:'Funds recovered or\nwrite-off · NACHA filing',
+   branch:'ach',
+   tip:'Funds recovered (if possible). GL/settlement adjustment processed. Write-off if unrecoverable. NACHA compliance filing if required. Return rate logged to data lake.'},
+
+  // CONVERGENCE
+  {id:'close', x:X8, y:YS, w:NW, h:NH, cls:'n-close',
+   title:'Communication & Close',
+   sub:'Customer notice · Credit\nconfirmed · Case closed',
+   branch:'all',
+   tip:'All branches converge here. Customer notified of outcome. Provisional credit confirmed or reversed. Reg E notice within 3 business days of decision. Case closed in Pega/CRM. GL reconciled.'},
+
+  // BACK-OFFICE
+  {id:'net', x:X6, y:680, w:NW, h:NH, cls:'n-network',
+   title:'Back-Office & Network',
+   sub:'Pega · Visa VROL\nCore/GL · Doc Store',
+   branch:'all',
+   tip:'Supports disputes and fraud branches. Pega ECHIPS case management. Visa VROL / Mastercom chargeback filing. Core/GL provisional credit. Document store (S3). DynamoDB audit trail.'},
+
+  // REPORTING
+  {id:'qa',  x:X9, y:YA-10, w:NW, h:NH, cls:'n-qa',
+   title:'QA & Compliance',
+   sub:'QA sampling · Reg E audit\nModel risk review',
+   branch:'all',
+   tip:'QA sampling across all case types. Policy adherence. Threshold compliance ($10/$10K). Reg E/UDAAP compliance. Notice timing audit. Model risk review for AI-assisted decisions.'},
+
+  {id:'rep', x:X9, y:YC-10, w:NW, h:NH, cls:'n-qa',
+   title:'Reporting & Analytics',
+   sub:'Win rates · STP rate\nAHT · Root cause trends',
+   branch:'all',
+   tip:'Win/loss rates. STP rate. AHT per case. Dispute inflow deflection rate. Reg E compliance rate. Cases/analyst/day. Chargeback win rate. Root cause themes fed to product, ops, and fraud teams.'},
+];
+
+// ── EDGES ──────────────────────────────────────────────────────────────────
+const EDGES=[
+  ['alert',  'digital','all',  '#4a7fb0'],
+  ['digital','t1',     'all',  '#4a7fb0'],
+  ['t1',     'dec',    'all',  '#4a7fb0'],
+  ['dec','d1','disp','#0047BB'],
+  ['dec','f1','fraud','#CC2529'],
+  ['dec','c1','comp','#1a5c3a'],
+  ['dec','a1','ach','#6b3f9e'],
+  ['d1','d2','disp','#0047BB'],
+  ['d2','d3','disp','#0047BB'],
+  ['d3','d4','disp','#0047BB'],
+  ['d4','close','disp','#0047BB'],
+  ['f1','f2','fraud','#CC2529'],
+  ['f2','f3','fraud','#CC2529'],
+  ['f3','f4','fraud','#CC2529'],
+  ['f4','close','fraud','#CC2529'],
+  ['c1','c2','comp','#1a5c3a'],
+  ['c2','c3','comp','#1a5c3a'],
+  ['c3','c4','comp','#1a5c3a'],
+  ['c4','close','comp','#1a5c3a'],
+  ['a1','a2','ach','#6b3f9e'],
+  ['a2','a3','ach','#6b3f9e'],
+  ['a3','a4','ach','#6b3f9e'],
+  ['a4','close','ach','#6b3f9e'],
+  ['close','qa', 'all','#556b8a'],
+  ['close','rep','all','#556b8a'],
+  ['net','d3','disp','#7c3aed'],
+  ['net','f3','fraud','#7c3aed'],
+];
+
+// ── LANE BANDS ─────────────────────────────────────────────────────────────
+const BANDS=[
+  {y:8,   h:158, color:'rgba(0,71,187,0.07)',   label:'DISPUTES',   lc:'rgba(0,71,187,0.5)'},
+  {y:178, h:158, color:'rgba(204,37,41,0.07)',  label:'FRAUD',      lc:'rgba(204,37,41,0.5)'},
+  {y:348, h:158, color:'rgba(26,92,58,0.07)',   label:'COMPLAINTS', lc:'rgba(26,92,58,0.5)'},
+  {y:518, h:158, color:'rgba(107,63,158,0.07)', label:'ACH / WIRE', lc:'rgba(107,63,158,0.5)'},
+];
+
+// ── STAGE LABELS ───────────────────────────────────────────────────────────
+const STAGE_LABELS=[
+  {x:X0,  label:'01 · Trigger'},
+  {x:X1,  label:'02 · Self-Serve'},
+  {x:X2,  label:'03 · Contact Ctr'},
+  {x:X3,  label:'04 · Classification'},
+  {x:X4,  label:'05 · Open / Triage'},
+  {x:X5,  label:'06 · Investigation'},
+  {x:X6,  label:'07 · Decision'},
+  {x:X7,  label:'08 · File / Close'},
+  {x:X8,  label:'09 · Comms & Close'},
+  {x:X9,  label:'10 · Report & QA'},
+];
+
+// ── BUILD ──────────────────────────────────────────────────────────────────
+const canvas = document.getElementById('canvas');
+const svg    = document.getElementById('arrows');
+const tooltip= document.getElementById('tooltip');
+
+// Node map
+const nodeMap = {};
+NODES.forEach(n => nodeMap[n.id] = n);
+
+// Canvas size
+const maxX = Math.max(...NODES.map(n=>n.x+n.w))+80;
+const maxY = Math.max(...NODES.map(n=>n.y+n.h))+100;
+canvas.style.width  = maxX+'px';
+canvas.style.height = maxY+'px';
+svg.setAttribute('width',  maxX);
+svg.setAttribute('height', maxY);
+
+// ── Stage column guide lines (subtle) ──────────────────────────────────────
+const guideSvg = document.createElementNS('http://www.w3.org/2000/svg','svg');
+guideSvg.style.cssText=`position:absolute;top:0;left:0;width:${maxX}px;height:${maxY}px;pointer-events:none;z-index:0`;
+STAGE_LABELS.forEach(s=>{
+  const line=document.createElementNS('http://www.w3.org/2000/svg','line');
+  line.setAttribute('x1',s.x-8); line.setAttribute('x2',s.x-8);
+  line.setAttribute('y1',0);      line.setAttribute('y2',maxY);
+  line.setAttribute('stroke','rgba(74,127,176,0.08)');
+  line.setAttribute('stroke-width','1');
+  line.setAttribute('stroke-dasharray','4 6');
+  guideSvg.appendChild(line);
+});
+canvas.insertBefore(guideSvg, svg);
+
+// ── Lane bands ─────────────────────────────────────────────────────────────
+const bandW = X8 - X4 + NW + 50;
+BANDS.forEach(b=>{
+  const div=document.createElement('div');
+  div.className='lane-band';
+  div.style.cssText=`left:${X4-18}px;top:${b.y}px;width:${bandW}px;height:${b.h}px;
+    background:${b.color};border:1px solid ${b.lc}`;
+  canvas.insertBefore(div, svg);
+
+  const lbl=document.createElement('div');
+  lbl.className='band-label';
+  lbl.style.cssText=`left:${X4-15}px;top:${b.y+5}px`;
+  lbl.textContent=b.label;
+  canvas.appendChild(lbl);
+});
+
+// ── Stage header labels ────────────────────────────────────────────────────
+STAGE_LABELS.forEach(s=>{
+  const d=document.createElement('div');
+  d.className='section-tag';
+  d.style.cssText=`left:${s.x}px;top:8px;width:${NW}px;text-align:center`;
+  d.textContent=s.label;
+  canvas.appendChild(d);
+});
+
+// ── Nodes ──────────────────────────────────────────────────────────────────
+NODES.forEach(n=>{
+  const div=document.createElement('div');
+  div.className=`node ${n.cls}`;
+  div.id='node-'+n.id;
+  div.dataset.branch=n.branch;
+  div.style.cssText=`left:${n.x}px;top:${n.y}px;width:${n.w}px;height:${n.h}px`;
+  div.innerHTML=`<div class="n-title">${n.title}</div><div class="n-sub">${n.sub}</div>`;
+
+  // Tooltip
+  div.addEventListener('mouseenter',e=>{
+    tooltip.style.display='block';
+    tooltip.textContent=n.tip;
+    moveTooltip(e);
+  });
+  div.addEventListener('mousemove', moveTooltip);
+  div.addEventListener('mouseleave',()=>{ tooltip.style.display='none'; });
+
+  canvas.appendChild(div);
+});
+
+function moveTooltip(e){
+  const tw=240, th=80;
+  let lx=e.clientX+14, ly=e.clientY+14;
+  if(lx+tw>window.innerWidth)  lx=e.clientX-tw-10;
+  if(ly+th>window.innerHeight) ly=e.clientY-th-10;
+  tooltip.style.left=lx+'px';
+  tooltip.style.top =ly+'px';
+}
+
+// ── SVG Arrows ─────────────────────────────────────────────────────────────
+// Build marker defs
+const uniqueColors=[...new Set(EDGES.map(e=>e[3]))];
+const defs=document.createElementNS('http://www.w3.org/2000/svg','defs');
+uniqueColors.forEach(c=>{
+  const id='arr'+c.replace('#','');
+  const m=document.createElementNS('http://www.w3.org/2000/svg','marker');
+  m.setAttribute('id',id);
+  m.setAttribute('markerWidth','8');
+  m.setAttribute('markerHeight','8');
+  m.setAttribute('refX','7');
+  m.setAttribute('refY','4');
+  m.setAttribute('orient','auto-start-reverse');
+  const p=document.createElementNS('http://www.w3.org/2000/svg','path');
+  p.setAttribute('d','M1.5 1.5 L7 4 L1.5 6.5');
+  p.setAttribute('stroke',c);
+  p.setAttribute('stroke-width','1.4');
+  p.setAttribute('fill','none');
+  p.setAttribute('stroke-linecap','round');
+  p.setAttribute('stroke-linejoin','round');
+  m.appendChild(p); defs.appendChild(m);
+});
+svg.appendChild(defs);
+
+// Draw paths
+EDGES.forEach(([fid,tid,branch,color])=>{
+  const f=nodeMap[fid], t=nodeMap[tid];
+  if(!f||!t) return;
+
+  const x1=f.x+f.w, y1=f.y+f.h/2;
+  const x2=t.x,     y2=t.y+t.h/2;
+  const dx=Math.abs(x2-x1);
+  const cx1=x1+dx*0.5, cy1=y1;
+  const cx2=x2-dx*0.3, cy2=y2;
+
+  const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+  path.setAttribute('d',`M${x1},${y1} C${cx1},${cy1} ${cx2},${cy2} ${x2},${y2}`);
+  path.setAttribute('stroke',color);
+  path.setAttribute('stroke-width','2');
+  path.setAttribute('fill','none');
+  path.setAttribute('marker-end',`url(#arr${color.replace('#','')})`);
+  path.setAttribute('data-branch',branch);
+  path.style.transition='opacity .2s';
+  svg.appendChild(path);
+});
+
+// ── FILTER ─────────────────────────────────────────────────────────────────
+let activeFilter='all';
+function filterBranch(b){
+  activeFilter=b;
+  // Buttons
+  document.querySelectorAll('.tb-btn[data-filter]').forEach(btn=>{
+    btn.className='tb-btn';
+    if(btn.dataset.filter===b) btn.classList.add('active-'+b);
+  });
+  // Nodes
+  document.querySelectorAll('.node').forEach(el=>{
+    const nb=el.dataset.branch;
+    el.classList.toggle('dimmed', b!=='all' && nb!==b && nb!=='all');
+  });
+  // SVG paths
+  svg.querySelectorAll('path[data-branch]').forEach(p=>{
+    const pb=p.dataset.branch;
+    p.style.opacity = (b==='all'||pb===b||pb==='all') ? '1' : '0.07';
+  });
+}
+
+// ── PAN & ZOOM ─────────────────────────────────────────────────────────────
+let scale=0.72, tx=30, ty=30, dragging=false, lx=0, ly=0;
+const wrap=document.getElementById('canvas-wrap');
+const zoomLabel=document.getElementById('zoomLabel');
+
+function applyTransform(){
+  canvas.style.transform=`translate(${tx}px,${ty}px) scale(${scale})`;
+  zoomLabel.textContent=Math.round(scale*100)+'%';
+}
+function zoom(d){
+  scale=Math.min(2,Math.max(0.20,scale+d));
+  applyTransform();
+}
+function resetView(){ scale=0.72; tx=30; ty=30; applyTransform(); }
+
+wrap.addEventListener('mousedown',e=>{
+  if(e.button!==0) return;
+  dragging=true; lx=e.clientX; ly=e.clientY;
+  wrap.classList.add('dragging');
+});
+window.addEventListener('mouseup',()=>{ dragging=false; wrap.classList.remove('dragging'); });
+window.addEventListener('mousemove',e=>{
+  if(!dragging) return;
+  tx+=e.clientX-lx; ty+=e.clientY-ly;
+  lx=e.clientX; ly=e.clientY;
+  applyTransform();
+});
+wrap.addEventListener('wheel',e=>{
+  e.preventDefault();
+  zoom(e.deltaY<0?0.08:-0.08);
+},{passive:false});
+
+applyTransform();
+</script>
+</body>
+</html>
